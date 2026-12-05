@@ -1,0 +1,66 @@
+# Every 15 minutes, the Rust CLI reads every tipper from the Sepolia TipJar,
+# ranks them, and publishes leaderboard.json to the `data` branch. The website
+# fetches it from:
+#   https://raw.githubusercontent.com/<owner>/<repo>/data/leaderboard.json
+# Run it by hand from the Actions tab ("Run workflow") to refresh right away.
+name: Leaderboard
+
+permissions: {}
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+# Never run two exports at once; a queued run just publishes newer data.
+concurrency:
+  group: leaderboard
+  cancel-in-progress: false
+
+jobs:
+  export:
+    name: Export leaderboard
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # to push the data branch
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: cli
+
+      - name: Build tipjar
+        working-directory: cli
+        run: cargo build --release --locked
+
+      - name: Export leaderboard from Sepolia
+        env:
+          # Optional repo variable (Settings > Secrets and variables > Actions >
+          # Variables) to rank a different TipJar deployment.
+          CONTRACT: ${{ vars.TIPJAR_CONTRACT }}
+        run: >-
+          cli/target/release/tipjar --network sepolia
+          ${CONTRACT:+--contract "$CONTRACT"}
+          leaderboard --out leaderboard.json
+
+      - name: Publish to the data branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir "$RUNNER_TEMP/data"
+          cp leaderboard.json "$RUNNER_TEMP/data/"
+          cd "$RUNNER_TEMP/data"
+          git init -q -b data
+          git add leaderboard.json
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "Update leaderboard"
+          # The data branch only ever holds the latest snapshot, so main's
+          # history isn't filled with automated commits.
+          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:data
+          echo "Published $(jq '.tipperCount' leaderboard.json) tipper(s) at block $(jq '.blockNumber' leaderboard.json)" >> "$GITHUB_STEP_SUMMARY"

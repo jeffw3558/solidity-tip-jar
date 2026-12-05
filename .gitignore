@@ -10,6 +10,13 @@ out/
 !/broadcast
 /broadcast/*/31337/
 /broadcast/**/dry-run/
+/broadcast/**/*.lock
+
+# Rust build output (cli/)
+target/
+
+# Leaderboard exports made locally (CI publishes them to the `data` branch)
+leaderboard.json
 
 # Docs
 docs/
